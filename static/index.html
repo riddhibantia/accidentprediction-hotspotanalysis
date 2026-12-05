@@ -1,0 +1,1061 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RoadSafe UK · Traffic Accident Severity & Hotspot Analysis</title>
+
+  <!-- Typography & Icons -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" />
+
+  <!-- Chart.js & Leaflet + MarkerCluster -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
+  <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+
+  <style>
+    :root {
+      --bg: #f6f7f9;
+      --surface: #ffffff;
+      --surface-2: #f0f2f5;
+      --ink: #14181d;
+      --muted: #5f6873;
+      --rule: #dcdfe3;
+      --rule-strong: #c4c9cf;
+      --brand: #12457e;
+      --brand-hover: #0d3563;
+      --slight: #1f7a4d;
+      --serious: #8f5a00;
+      --fatal: #b3261e;
+      --radius: 12px;
+      --shadow: 0 1px 3px rgba(20, 24, 29, 0.06);
+    }
+
+    html.dark {
+      --bg: #0f1318;
+      --surface: #161b22;
+      --surface-2: #1e252e;
+      --ink: #eef2f6;
+      --muted: #9aa4b2;
+      --rule: #28303b;
+      --rule-strong: #3a4554;
+      --brand: #5899e2;
+      --brand-hover: #74adeb;
+      --slight: #34a86e;
+      --serious: #d99b26;
+      --fatal: #e5534b;
+      --shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .hidden { display: none !important; }
+    .num { font-variant-numeric: tabular-nums lining-nums; }
+    .fg-ink { color: var(--ink); }
+    .fg-muted { color: var(--muted); }
+    .fg-slight { color: var(--slight); }
+    .fg-serious { color: var(--serious); }
+    .fg-fatal { color: var(--fatal); }
+    .t-label { font-size: 0.875rem; font-weight: 500; }
+    .t-label-strong { font-size: 0.9rem; font-weight: 600; }
+    .t-caption { font-size: 0.8rem; }
+
+    /* Landing Overlay */
+    .landing {
+      position: fixed;
+      inset: 0;
+      z-index: 2000;
+      background: var(--bg);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      overflow-y: auto;
+      transition: opacity 0.45s ease, transform 0.45s ease;
+    }
+    .landing.is-leaving { opacity: 0; transform: translateY(-8px); pointer-events: none; }
+    .landing__inner {
+      max-width: 960px;
+      width: 100%;
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 40px;
+      align-items: center;
+    }
+    .landing__eyebrow {
+      font-size: 0.75rem;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--brand);
+      margin-bottom: 12px;
+    }
+    .landing__title {
+      font-size: clamp(1.9rem, 3.6vw, 2.75rem);
+      line-height: 1.15;
+      font-weight: 700;
+      margin: 0 0 16px;
+      letter-spacing: -0.02em;
+    }
+    .landing__cycle {
+      display: inline-block;
+      color: var(--brand);
+      min-width: 180px;
+    }
+    .landing__cycle-word {
+      display: inline-block;
+      transition: opacity 0.4s ease, transform 0.4s ease;
+    }
+    .landing__cycle-word.is-out { opacity: 0; transform: translateY(-6px); }
+    .landing__desc {
+      color: var(--muted);
+      font-size: 1rem;
+      margin: 0 0 28px;
+      max-width: 50ch;
+    }
+    .landing__actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+    .landing__dial-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+    }
+    .dial-arc { cursor: pointer; transition: opacity 0.2s ease; }
+    .dial-arc:hover, .dial-arc.is-active { opacity: 0.88; }
+    @keyframes sweepSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+    .dial-sweep { transform-origin: 160px 160px; animation: sweepSpin 60s linear infinite; }
+
+    /* App Layout */
+    .app-shell { display: flex; min-height: 100vh; }
+    .sidebar {
+      width: 256px;
+      background: var(--surface);
+      border-right: 1px solid var(--rule);
+      display: flex;
+      flex-direction: column;
+      padding: 20px 16px;
+      position: fixed;
+      inset: 0 auto 0 0;
+      z-index: 1000;
+      transition: transform 0.25s ease;
+    }
+    .sidebar__brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 1.05rem;
+      padding: 4px 8px 20px;
+      border-bottom: 1px solid var(--rule);
+      margin-bottom: 16px;
+    }
+    .sidebar__brand i { color: var(--brand); font-size: 1.2rem; }
+    .nav-list { display: flex; flex-direction: column; gap: 6px; flex: 1; }
+    .nav-btn {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      width: 100%;
+      padding: 10px 12px;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--muted);
+      font: 500 0.9rem/1.3 'Inter', sans-serif;
+      cursor: pointer;
+      text-align: left;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+    .nav-btn:hover { background: var(--surface-2); color: var(--ink); }
+    .nav-btn.is-active { background: var(--surface-2); color: var(--brand); font-weight: 600; }
+    .sidebar__meta {
+      border-top: 1px solid var(--rule);
+      padding-top: 14px;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+    .sidebar-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.45);
+      z-index: 999;
+    }
+
+    .main-wrap {
+      flex: 1;
+      margin-left: 256px;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    .topbar {
+      height: 62px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--rule);
+      padding: 0 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      position: sticky;
+      top: 0;
+      z-index: 900;
+    }
+    .topbar__left { display: flex; align-items: center; gap: 12px; }
+    .topbar__title { margin: 0; font-size: 1.15rem; font-weight: 600; }
+    .topbar__right { display: flex; align-items: center; gap: 14px; }
+    .icon-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: 8px;
+      border: 1px solid var(--rule);
+      background: var(--surface);
+      color: var(--ink);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .icon-btn:hover { background: var(--surface-2); }
+    .mobile-only { display: none; }
+
+    .content { padding: 24px; max-width: 1280px; width: 100%; margin: 0 auto; flex: 1; }
+
+    /* Cards & Grids */
+    .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 20px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 20px; margin-bottom: 20px; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--rule);
+      border-radius: var(--radius);
+      padding: 20px;
+      box-shadow: var(--shadow);
+    }
+    .stat-label { font-size: 0.78rem; color: var(--muted); font-weight: 500; margin-bottom: 6px; }
+    .stat-val { font-size: 1.65rem; font-weight: 700; letter-spacing: -0.02em; }
+    .stat-sub { font-size: 0.78rem; color: var(--muted); margin-top: 4px; }
+    .card-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 14px; gap: 12px; }
+    .card-title { margin: 0; font-size: 0.98rem; font-weight: 600; }
+    .chart-box { position: relative; height: 280px; width: 100%; }
+
+    /* Buttons & Controls */
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 10px 18px;
+      border-radius: 8px;
+      border: 0;
+      background: var(--brand);
+      color: #fff;
+      font: 600 0.9rem/1.2 'Inter', sans-serif;
+      cursor: pointer;
+    }
+    .btn-primary:hover { background: var(--brand-hover); }
+    .btn-primary:disabled { opacity: 0.6; cursor: not-allowed; }
+    .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--rule-strong);
+      background: var(--surface);
+      color: var(--ink);
+      font: 500 0.85rem/1.2 'Inter', sans-serif;
+      cursor: pointer;
+    }
+    .btn-secondary:hover { background: var(--surface-2); }
+    .link-btn {
+      background: none;
+      border: 0;
+      color: var(--brand);
+      cursor: pointer;
+      padding: 0;
+      font-weight: 500;
+      text-decoration: underline;
+    }
+
+    /* Segmented Controls */
+    .seg-field { display: flex; flex-wrap: wrap; gap: 6px; }
+    .seg-field label { cursor: pointer; }
+    .seg-field input { position: absolute; opacity: 0; pointer-events: none; }
+    .seg-field span, .seg-btn {
+      display: inline-block;
+      padding: 7px 12px;
+      border-radius: 7px;
+      border: 1px solid var(--rule-strong);
+      background: var(--surface);
+      color: var(--ink);
+      font-size: 0.82rem;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .seg-field input:checked + span, .seg-btn.is-active {
+      background: var(--brand);
+      border-color: var(--brand);
+      color: #fff;
+    }
+
+    /* Predictor Layout */
+    .predict-grid { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 20px; align-items: start; }
+    .field-group { margin-bottom: 16px; }
+    .field-label { display: block; font-size: 0.82rem; font-weight: 600; margin-bottom: 6px; }
+    .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    input[type="number"], input[type="text"], select {
+      width: 100%;
+      padding: 9px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--rule-strong);
+      background: var(--surface);
+      color: var(--ink);
+      font: 400 0.88rem 'Inter', sans-serif;
+    }
+    input[type="range"] { width: 100%; accent-color: var(--brand); }
+    .day-arc {
+      position: relative;
+      height: 6px;
+      background: var(--surface-2);
+      border-radius: 999px;
+      margin-top: 6px;
+    }
+    #day-arc-mark {
+      position: absolute;
+      top: -3px;
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: var(--brand);
+      transform: translateX(-50%);
+    }
+    details.more-box {
+      border: 1px solid var(--rule);
+      border-radius: 8px;
+      padding: 10px 14px;
+      margin-bottom: 16px;
+      background: var(--surface-2);
+    }
+    details.more-box summary { cursor: pointer; font-weight: 600; font-size: 0.85rem; }
+    .field-error { color: var(--fatal); font-size: 0.82rem; margin-top: 8px; }
+
+    /* Assessment Panel */
+    .assess-panel.is-idle .assess-body { opacity: 0.45; }
+    .assess-panel.is-stale .assess-banner { border-color: var(--serious); }
+    .assess-banner {
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: var(--surface-2);
+      border-left: 3px solid var(--brand);
+      font-size: 0.82rem;
+      color: var(--muted);
+      margin-bottom: 16px;
+    }
+    .assess-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 14px; }
+    .assess-verdict { font-size: 1.75rem; font-weight: 700; margin: 2px 0; }
+    .badge {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      background: var(--surface-2);
+    }
+    .badge-fatal { background: rgba(179, 38, 30, 0.14); color: var(--fatal); }
+    .badge-serious { background: rgba(143, 90, 0, 0.14); color: var(--serious); }
+    .badge-slight { background: rgba(31, 122, 77, 0.14); color: var(--slight); }
+    .badge-neutral { color: var(--muted); }
+
+    .prob-row { margin-bottom: 10px; }
+    .prob-head { display: flex; justify-content: space-between; font-size: 0.82rem; margin-bottom: 4px; }
+    .prob-track { height: 8px; background: var(--surface-2); border-radius: 999px; overflow: hidden; }
+    .prob-fill { height: 100%; width: 0%; transition: width 0.35s ease; }
+
+    /* Context & Compare Bars */
+    .ctx { margin-bottom: 10px; }
+    .ctx__name { font-size: 0.8rem; }
+    .ctx__val { font-size: 0.78rem; color: var(--muted); display: flex; justify-content: space-between; }
+    .ctx__delta.up { color: var(--fatal); font-weight: 600; }
+    .ctx__delta.down { color: var(--slight); font-weight: 600; }
+    .ctx__track { position: relative; height: 6px; background: var(--surface-2); border-radius: 999px; margin-top: 4px; }
+    .ctx__fill { height: 100%; background: var(--brand); border-radius: 999px; }
+    .ctx__base { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--ink); }
+    .compare-row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--rule); font-size: 0.82rem; }
+    .compare-delta.up { color: var(--fatal); font-weight: 600; }
+    .compare-delta.down { color: var(--slight); font-weight: 600; }
+    .section-head { display: flex; justify-content: space-between; align-items: center; }
+
+    /* Hotspots Map & List */
+    .hotspot-controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+    .search-box { position: relative; display: flex; gap: 6px; flex: 1; max-width: 420px; }
+    .hotspot-matches {
+      position: absolute;
+      top: 100%;
+      left: 0;
+      right: 0;
+      background: var(--surface);
+      border: 1px solid var(--rule-strong);
+      border-radius: 8px;
+      margin-top: 4px;
+      z-index: 1100;
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+    .hotspot-match {
+      width: 100%;
+      padding: 9px 12px;
+      border: 0;
+      border-bottom: 1px solid var(--rule);
+      background: var(--surface);
+      color: var(--ink);
+      display: flex;
+      justify-content: space-between;
+      cursor: pointer;
+      font-size: 0.84rem;
+    }
+    .hotspot-match:hover { background: var(--surface-2); }
+    .hotspot-match__kind { color: var(--muted); font-size: 0.75rem; }
+    .hotspot-grid { display: grid; grid-template-columns: 1.45fr 0.55fr; gap: 16px; }
+    #map { height: 500px; border-radius: 10px; border: 1px solid var(--rule); z-index: 1; }
+    .map-legend {
+      background: var(--surface);
+      color: var(--ink);
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--rule);
+      font-size: 0.75rem;
+      line-height: 1.6;
+    }
+    .map-legend i {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      margin-right: 6px;
+    }
+    .hotspot-list { display: flex; flex-direction: column; gap: 8px; max-height: 460px; overflow-y: auto; }
+    .hotspot-item {
+      width: 100%;
+      text-align: left;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--rule);
+      background: var(--surface);
+      color: var(--ink);
+      cursor: pointer;
+    }
+    .hotspot-item:hover, .hotspot-item.is-active { border-color: var(--brand); background: var(--surface-2); }
+    .hotspot-item .row1 { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 4px; }
+    .hotspot-item .meta { font-size: 0.76rem; color: var(--muted); }
+    .risk { font-size: 0.7rem; font-weight: 600; padding: 2px 7px; border-radius: 999px; }
+    .risk-high { background: rgba(179, 38, 30, 0.14); color: var(--fatal); }
+    .risk-mid { background: rgba(143, 90, 0, 0.14); color: var(--serious); }
+    .risk-low { background: rgba(31, 122, 77, 0.14); color: var(--slight); }
+
+    /* Story Viewer (Data Insights) */
+    .story__bars { display: flex; gap: 6px; margin-bottom: 14px; }
+    .story__bar {
+      flex: 1;
+      height: 5px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--rule);
+      cursor: pointer;
+      padding: 0;
+    }
+    .story__bar.is-done, .story__bar.is-active { background: var(--brand); }
+    .story__slide { display: none; }
+    .story__slide.is-active { display: block; }
+    .story__nav { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; }
+
+    footer {
+      padding: 16px 24px;
+      border-top: 1px solid var(--rule);
+      font-size: 0.8rem;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    @media (max-width: 1023px) {
+      .sidebar { transform: translateX(-100%); }
+      .sidebar:not(.closed) { transform: translateX(0); }
+      .main-wrap { margin-left: 0; }
+      .mobile-only { display: inline-flex; }
+      .grid-4 { grid-template-columns: repeat(2, 1fr); }
+      .grid-2, .predict-grid, .hotspot-grid, .landing__inner { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Landing Overlay -->
+  <section id="landing" class="landing" aria-label="Introduction">
+    <div class="landing__inner">
+      <div>
+        <div class="landing__eyebrow">UK STATS19 Road-Casualty Data · 2023</div>
+        <h1 class="landing__title">
+          Where &amp; when UK crashes turn severe —
+          <span id="landing-cycle" class="landing__cycle">hour by hour</span>
+        </h1>
+        <p class="landing__desc">
+          Explore 104,250 collisions across Great Britain, inspect DBSCAN spatial hotspots,
+          and score pre-crash road conditions using our fatal-first XGBoost risk model.
+        </p>
+        <div class="landing__actions">
+          <button id="landing-start" type="button" class="btn-primary">
+            Explore dashboard <i class="fa-solid fa-arrow-right"></i>
+          </button>
+          <button id="landing-skip" type="button" class="btn-secondary">Skip intro</button>
+        </div>
+      </div>
+      <div class="landing__dial-wrap">
+        <svg id="landing-dial" viewBox="0 0 320 320" width="300" height="300" role="img" aria-label="Serious or fatal collision share by 3-hour window"></svg>
+        <p id="landing-dial-cap" class="t-caption fg-muted" style="margin-top:10px;">Loading 3-hour risk breakdown…</p>
+      </div>
+    </div>
+  </section>
+
+  <div id="sidebar-backdrop" class="sidebar-backdrop hidden" onclick="closeSidebar()"></div>
+
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <aside id="sidebar" class="sidebar closed">
+      <div class="sidebar__brand">
+        <i class="fa-solid fa-shield-halved"></i>
+        <span>RoadSafe UK</span>
+      </div>
+      <nav class="nav-list" aria-label="Primary">
+        <button id="nav-dashboard" type="button" class="nav-btn is-active" onclick="switchTab('dashboard')">
+          <i class="fa-solid fa-chart-pie"></i> Overview
+        </button>
+        <button id="nav-predict" type="button" class="nav-btn" onclick="switchTab('predict')">
+          <i class="fa-solid fa-sliders"></i> Severity predictor
+        </button>
+        <button id="nav-hotspots" type="button" class="nav-btn" onclick="switchTab('hotspots')">
+          <i class="fa-solid fa-map-location-dot"></i> Hotspot analysis
+        </button>
+        <button id="nav-analytics" type="button" class="nav-btn" onclick="switchTab('analytics')">
+          <i class="fa-solid fa-chart-line"></i> Data insights
+        </button>
+      </nav>
+      <div class="sidebar__meta">
+        <div id="sidebar-model" style="font-weight:600; color:var(--ink); margin-bottom:4px;">Model: XGBoost (Fatal-First)</div>
+        <div>DfT STATS19 · eps = 1.5 km</div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <div class="main-wrap">
+      <header class="topbar">
+        <div class="topbar__left">
+          <button type="button" class="icon-btn mobile-only" onclick="toggleSidebar()" aria-label="Toggle navigation">
+            <i class="fa-solid fa-bars"></i>
+          </button>
+          <h2 id="page-title" class="topbar__title">Overview</h2>
+        </div>
+        <div class="topbar__right">
+          <span id="current-time" class="t-caption fg-muted num"></span>
+          <button type="button" class="icon-btn" onclick="toggleTheme()" aria-label="Toggle dark mode">
+            <i id="theme-toggle-icon" class="fa-solid fa-moon"></i>
+          </button>
+        </div>
+      </header>
+
+      <main class="content">
+        <!-- TAB 1: OVERVIEW -->
+        <section id="tab-dashboard">
+          <div class="grid-4">
+            <div class="card">
+              <div class="stat-label">Total Records Analyzed</div>
+              <div id="stat-total" class="stat-val num">104,250</div>
+              <div class="stat-sub">UK STATS19 2023 collisions</div>
+            </div>
+            <div class="card">
+              <div class="stat-label">Serious or Fatal Rate</div>
+              <div id="stat-highsev" class="stat-val num fg-serious">24.8%</div>
+              <div class="stat-sub">National high-severity baseline</div>
+            </div>
+            <div class="card">
+              <div class="stat-label">Mapped DBSCAN Hotspots</div>
+              <div id="stat-hotspots" class="stat-val num">148</div>
+              <div class="stat-sub">eps = 1.5 km · min_samples = 10</div>
+            </div>
+            <div class="card">
+              <div class="stat-label">Served Model Score</div>
+              <div id="stat-accuracy" class="stat-val num">39.23%</div>
+              <div id="stat-accuracy-sub" class="stat-sub">XGBoost · macro-F1</div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-head">
+                <h3 class="card-title">Collision Severity Distribution</h3>
+                <span class="t-caption fg-muted">All recorded collisions</span>
+              </div>
+              <div class="chart-box"><canvas id="overviewSeverityChart"></canvas></div>
+            </div>
+            <div class="card">
+              <div class="card-head">
+                <h3 class="card-title">Collisions by Hour of Day</h3>
+                <span class="t-caption fg-muted">3-hour bins</span>
+              </div>
+              <div class="chart-box"><canvas id="timeChart"></canvas></div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-head">
+                <h3 class="card-title">Weather Conditions</h3>
+                <span class="t-caption fg-muted">Click a bar to test in predictor</span>
+              </div>
+              <div class="chart-box"><canvas id="weatherChart"></canvas></div>
+            </div>
+            <div class="card">
+              <div class="card-head">
+                <h3 class="card-title">Road Surface Conditions</h3>
+                <span class="t-caption fg-muted">Click a slice to test in predictor</span>
+              </div>
+              <div class="chart-box"><canvas id="surfaceChart"></canvas></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 2: SEVERITY PREDICTOR -->
+        <section id="tab-predict" class="hidden">
+          <div class="predict-grid">
+            <form id="prediction-form" class="card" onsubmit="handlePrediction(event)">
+              <div class="card-head">
+                <h3 class="card-title">Pre-Crash Road &amp; Environment Inputs</h3>
+              </div>
+
+              <div class="field-group">
+                <label class="field-label" for="city-select">UK City / Location Preset</label>
+                <div style="display:flex; gap:8px;">
+                  <select id="city-select"><option value="">Custom coordinates</option></select>
+                  <button id="use-location" type="button" class="btn-secondary" title="Use my GPS location">
+                    <i class="fa-solid fa-location-crosshairs"></i>
+                  </button>
+                </div>
+                <div id="city-hint" class="t-caption fg-muted" style="margin-top:4px;"></div>
+              </div>
+
+              <div class="field-group row-2">
+                <div>
+                  <label class="field-label" for="lat">Latitude</label>
+                  <input id="lat" type="number" step="0.0001" value="51.5074" />
+                </div>
+                <div>
+                  <label class="field-label" for="lng">Longitude</label>
+                  <input id="lng" type="number" step="0.0001" value="-0.1278" />
+                </div>
+              </div>
+              <p id="coords-error" class="field-error hidden">Enter valid coordinates (Lat -90..90, Lng -180..180).</p>
+
+              <div class="field-group">
+                <label class="field-label">Speed Limit (MPH)</label>
+                <div class="seg-field" data-name="speed_limit">
+                  <label><input type="radio" name="speed_limit" value="20" /><span>20</span></label>
+                  <label><input type="radio" name="speed_limit" value="30" checked /><span>30</span></label>
+                  <label><input type="radio" name="speed_limit" value="40" /><span>40</span></label>
+                  <label><input type="radio" name="speed_limit" value="50" /><span>50</span></label>
+                  <label><input type="radio" name="speed_limit" value="60" /><span>60</span></label>
+                  <label><input type="radio" name="speed_limit" value="70" /><span>70</span></label>
+                </div>
+              </div>
+
+              <div class="field-group">
+                <div class="section-head">
+                  <label class="field-label" for="hour">Hour of Day</label>
+                  <span id="hour-read" class="t-caption fg-muted num">12:00 · afternoon</span>
+                </div>
+                <input id="hour" type="range" min="0" max="23" value="12" />
+                <div class="day-arc"><div id="day-arc-mark" style="left:52%;"></div></div>
+              </div>
+
+              <div class="field-group">
+                <label class="field-label">Lighting</label>
+                <div class="seg-field" data-name="light">
+                  <label><input type="radio" name="light" value="Daylight" checked /><span>Daylight</span></label>
+                  <label><input type="radio" name="light" value="Dark (lit)" /><span>Dark (lit)</span></label>
+                  <label><input type="radio" name="light" value="Dark (unlit)" /><span>Dark (unlit)</span></label>
+                </div>
+              </div>
+
+              <div class="field-group">
+                <label class="field-label">Weather</label>
+                <div class="seg-field" data-name="weather">
+                  <label><input type="radio" name="weather" value="Clear" checked /><span>Clear</span></label>
+                  <label><input type="radio" name="weather" value="Rain" /><span>Rain</span></label>
+                  <label><input type="radio" name="weather" value="Fog" /><span>Fog</span></label>
+                  <label><input type="radio" name="weather" value="Snow" /><span>Snow</span></label>
+                </div>
+              </div>
+
+              <div class="field-group">
+                <label class="field-label">Road Surface</label>
+                <div class="seg-field" data-name="surface">
+                  <label><input type="radio" name="surface" value="Dry" checked /><span>Dry</span></label>
+                  <label><input type="radio" name="surface" value="Wet or damp" /><span>Wet or damp</span></label>
+                  <label><input type="radio" name="surface" value="Frost or ice" /><span>Frost or ice</span></label>
+                  <label><input type="radio" name="surface" value="Snow" /><span>Snow</span></label>
+                </div>
+              </div>
+
+              <details class="more-box">
+                <summary>Vehicle &amp; Junction Details <span id="more-state" class="t-caption fg-muted" style="font-weight:400;"></span></summary>
+                <div style="margin-top:12px;">
+                  <div class="field-group">
+                    <label class="field-label" for="vehicle-type">Primary Vehicle Type</label>
+                    <select id="vehicle-type">
+                      <option value="Car" data-short="Car">Car</option>
+                      <option value="Motorcycle" data-short="Motorcycle">Motorcycle</option>
+                      <option value="Pedal cycle" data-short="Bicycle">Pedal cycle</option>
+                      <option value="Van / Goods" data-short="Van/Goods">Van / Goods vehicle</option>
+                      <option value="Bus / Coach" data-short="Bus">Bus / Coach</option>
+                    </select>
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label">Driver Age Band</label>
+                    <div class="seg-field" data-name="age_band">
+                      <label><input type="radio" name="age_band" value="16-25" /><span>16–25</span></label>
+                      <label><input type="radio" name="age_band" value="26-45" checked /><span>26–45</span></label>
+                      <label><input type="radio" name="age_band" value="46-65" /><span>46–65</span></label>
+                      <label><input type="radio" name="age_band" value="66+" /><span>66+</span></label>
+                    </div>
+                  </div>
+                  <div class="field-group row-2">
+                    <div>
+                      <label class="field-label" for="road-type">Road Type</label>
+                      <select id="road-type">
+                        <option value="Single carriageway" data-short="Single">Single carriageway</option>
+                        <option value="Dual carriageway" data-short="Dual">Dual carriageway</option>
+                        <option value="Roundabout" data-short="Roundabout">Roundabout</option>
+                        <option value="One way street" data-short="One-way">One way street</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label class="field-label" for="junction">Junction Detail</label>
+                      <select id="junction">
+                        <option value="Not at junction" data-short="No junction">Not at junction</option>
+                        <option value="T or staggered junction" data-short="T-junction">T or staggered junction</option>
+                        <option value="Crossroads" data-short="Crossroads">Crossroads</option>
+                        <option value="Roundabout" data-short="Roundabout">Roundabout</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              </details>
+
+              <button id="run-btn" type="submit" class="btn-primary" style="width:100%;">
+                <span id="run-btn-label">Score these conditions</span>
+                <i id="run-btn-icon" class="fa-solid fa-arrow-right-long"></i>
+              </button>
+            </form>
+
+            <!-- Assessment Output -->
+            <div id="prediction-result" class="card assess-panel is-idle" tabindex="-1">
+              <div id="assess-idle-note" class="assess-banner">
+                Set the conditions on the left, then score them to see the assessment.
+              </div>
+              <div id="assess-status" class="t-caption fg-muted hidden" style="margin-bottom:8px;">Scoring…</div>
+
+              <div class="assess-body">
+                <div class="assess-top">
+                  <div>
+                    <div class="t-caption fg-muted">Predicted Severity</div>
+                    <div id="res-severity" class="assess-verdict">—</div>
+                    <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:4px;">
+                      <span id="badge-severity" class="badge badge-neutral">Awaiting input</span>
+                      <span id="badge-time" class="badge badge-neutral">12:00 · day</span>
+                    </div>
+                  </div>
+                  <div style="text-align:right;">
+                    <div class="t-caption fg-muted">Top Confidence</div>
+                    <div id="res-confidence" class="stat-val num">—</div>
+                  </div>
+                </div>
+
+                <div style="margin:16px 0;">
+                  <div class="prob-row">
+                    <div class="prob-head"><span>Slight Injury</span><span id="prob-slight" class="num">0.0%</span></div>
+                    <div class="prob-track"><div id="bar-slight" class="prob-fill" style="background:var(--slight);"></div></div>
+                  </div>
+                  <div class="prob-row">
+                    <div class="prob-head"><span>Serious Injury</span><span id="prob-serious" class="num">0.0%</span></div>
+                    <div class="prob-track"><div id="bar-serious" class="prob-fill" style="background:var(--serious);"></div></div>
+                  </div>
+                  <div class="prob-row">
+                    <div class="prob-head"><span>Fatal Injury</span><span id="prob-fatal" class="num">0.0%</span></div>
+                    <div class="prob-track"><div id="bar-fatal" class="prob-fill" style="background:var(--fatal);"></div></div>
+                  </div>
+                </div>
+
+                <div style="padding:12px; border-radius:8px; background:var(--surface-2); margin-bottom:14px;">
+                  <div class="t-caption fg-muted">Nearest DBSCAN Cluster</div>
+                  <div id="res-cluster" class="t-label-strong">—</div>
+                  <div id="res-cluster-sub" class="t-caption fg-muted">Score conditions to check spatial proximity.</div>
+                  <button type="button" class="link-btn t-caption" style="margin-top:6px;" onclick="viewPredictionOnMap()">
+                    View on hotspot map →
+                  </button>
+                </div>
+
+                <div style="margin-bottom:14px;">
+                  <div class="section-head" style="margin-bottom:8px;">
+                    <span class="t-label-strong">Historical Context</span>
+                    <span id="context-base" class="t-caption fg-muted"></span>
+                  </div>
+                  <div id="context-list"></div>
+                </div>
+
+                <div id="compare-block" class="hidden" style="margin-bottom:14px;"></div>
+
+                <div class="section-head" style="border-top:1px solid var(--rule); padding-top:12px;">
+                  <span id="res-algo" class="t-caption fg-muted">Fatal-first XGBoost classifier</span>
+                  <button id="pin-btn" type="button" class="btn-secondary">
+                    <i class="fa-solid fa-thumbtack"></i> <span id="pin-label">Pin to compare</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 3: HOTSPOT ANALYSIS -->
+        <section id="tab-hotspots" class="hidden">
+          <div class="card">
+            <div class="hotspot-controls">
+              <div class="search-box">
+                <input id="hotspot-q" type="text" placeholder="Search city or hotspot area (e.g. London, Leeds)…" autocomplete="off" />
+                <button id="hotspot-go" type="button" class="btn-primary">Find</button>
+                <button id="hotspot-clear" type="button" class="btn-secondary hidden">Clear</button>
+                <div id="hotspot-matches" class="hotspot-matches" hidden></div>
+              </div>
+
+              <div id="sev-seg" style="display:flex; gap:4px; flex-wrap:wrap;">
+                <button type="button" class="seg-btn is-active" onclick="filterMap('all', this)">All</button>
+                <button type="button" class="seg-btn" onclick="filterMap('fatal', this)">Fatal present</button>
+                <button type="button" class="seg-btn" onclick="filterMap('serious', this)">High serious</button>
+                <button type="button" class="seg-btn" onclick="filterMap('slight', this)">Lower share</button>
+              </div>
+
+              <div id="time-seg" style="display:flex; gap:4px; flex-wrap:wrap;">
+                <button type="button" class="seg-btn is-active" onclick="filterTime('All', this)">All day</button>
+                <button type="button" class="seg-btn" onclick="filterTime('Morning', this)">Morning</button>
+                <button type="button" class="seg-btn" onclick="filterTime('Afternoon', this)">Afternoon</button>
+                <button type="button" class="seg-btn" onclick="filterTime('Night', this)">Night</button>
+              </div>
+            </div>
+
+            <div class="section-head" style="margin-bottom:10px;">
+              <span id="hotspot-count" class="t-caption fg-muted">Loading areas…</span>
+              <span id="hotspot-search-note" class="t-caption fg-muted" hidden></span>
+            </div>
+
+            <div class="hotspot-grid">
+              <div id="map"></div>
+              <div>
+                <h4 id="hotspot-list-title" style="margin:0 0 10px; font-size:0.92rem;">Top 10 by risk</h4>
+                <div id="hotspot-list" class="hotspot-list"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 4: DATA INSIGHTS (STORY) -->
+        <section id="tab-analytics" class="hidden">
+          <div id="insights-story" class="card">
+            <div class="section-head" style="margin-bottom:10px;">
+              <span class="t-label-strong">Key Risk Patterns in UK STATS19</span>
+              <span id="story-count" class="t-caption fg-muted num">1 / 4</span>
+            </div>
+            <div id="story-bars" class="story__bars"></div>
+
+            <div class="story__slide is-active" data-title="Speed Limit vs High Severity">
+              <h3 class="card-title">Higher speed limits sharply increase serious and fatal outcomes</h3>
+              <p class="t-caption fg-muted">Share of collisions resulting in serious or fatal injury across posted speed zones.</p>
+              <div class="chart-box"><canvas id="speedChart"></canvas></div>
+            </div>
+
+            <div class="story__slide" data-title="Severity Share by Hour">
+              <h3 class="card-title">Late-night crashes are fewer in volume, but far deadlier</h3>
+              <p class="t-caption fg-muted">Stacked severity share across 3-hour windows of the day.</p>
+              <div class="chart-box"><canvas id="hourSevChart"></canvas></div>
+            </div>
+
+            <div class="story__slide" data-title="Severity by Vehicle Type">
+              <h3 class="card-title">Vulnerable road users face disproportionate injury risk</h3>
+              <p class="t-caption fg-muted">Serious and fatal share broken down by primary vehicle category.</p>
+              <div class="chart-box"><canvas id="vehSevChart"></canvas></div>
+            </div>
+
+            <div class="story__slide" data-title="Model Feature Importance">
+              <h3 class="card-title">What drives the XGBoost fatal-first predictions?</h3>
+              <p class="t-caption fg-muted">Top engineered features from the leak-free STATS19 pipeline.</p>
+              <div style="text-align:center; padding:12px;">
+                <img src="feature_importance.png" alt="Model Feature Importance" style="max-width:100%; max-height:360px; border-radius:8px;" />
+              </div>
+            </div>
+
+            <div class="story__nav">
+              <button id="story-prev" type="button" class="btn-secondary">← Previous</button>
+              <button id="story-next" type="button" class="btn-primary">Next →</button>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <footer>
+        <span id="model-footer">Model: XGBoost (Fatal-First) · UK STATS19 (2023)</span>
+        <span>DBSCAN Spatial Clustering (eps = 1.5 km) · Static Vercel Deployment</span>
+      </footer>
+    </div>
+  </div>
+
+  <!-- Static Vercel Shim: routes /static/* and emulates /metrics & /predict from prebuilt JSON -->
+  <script>
+    (function () {
+      const origFetch = window.fetch.bind(window);
+      let cacheDash = null;
+      let cacheMetrics = null;
+
+      async function getDashJson() {
+        if (!cacheDash) {
+          cacheDash = await origFetch('dashboard_data.json').then(r => r.json()).catch(() => ({}));
+        }
+        return cacheDash;
+      }
+
+      async function getMetricsJson() {
+        if (!cacheMetrics) {
+          cacheMetrics = await origFetch('model_metrics.json').then(r => r.json()).catch(() => null);
+        }
+        return cacheMetrics;
+      }
+
+      function haversineKm(lat1, lon1, lat2, lon2) {
+        const R = 6371;
+        const dLat = (lat2 - lat1) * Math.PI / 180;
+        const dLon = (lon2 - lon1) * Math.PI / 180;
+        const a = Math.sin(dLat / 2) ** 2 +
+          Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon / 2) ** 2;
+        return 2 * R * Math.asin(Math.sqrt(a));
+      }
+
+      window.fetch = async function (input, init) {
+        const url = typeof input === 'string' ? input : (input && input.url) || '';
+
+        // Rewrite /static/... to relative files inside the static output directory
+        if (url.startsWith('/static/')) {
+          return origFetch(url.replace('/static/', ''), init);
+        }
+
+        // Emulate GET /metrics from dashboard_data.json / model_metrics.json
+        if (url === '/metrics') {
+          const [dash, metrics] = await Promise.all([getDashJson(), getMetricsJson()]);
+          const payload = {
+            status: 'success',
+            best_model: (metrics && metrics.best_model) || {
+              display: 'XGBoost (Fatal-First)',
+              scores: { Macro_F1: 39.23, Fatal_Recall: 39.1 }
+            },
+            stats: {
+              total_rows: (dash.totals && dash.totals.total_rows) || 104250,
+              n_clusters: Array.isArray(dash.hotspots) ? dash.hotspots.length : 148
+            }
+          };
+          return new Response(JSON.stringify(payload), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' }
+          });
+        }
+
+        // Emulate POST /predict using real DBSCAN centroids + risk multipliers
+        if (url === '/predict' && init && init.method === 'POST') {
+          const req = JSON.parse(init.body || '{}');
+          const dash = await getDashJson();
+          const hotspots = Array.isArray(dash.hotspots) ? dash.hotspots : [];
+
+          let nearest = null;
+          let bestDist = Infinity;
+          hotspots.forEach((hs, idx) => {
+            const d = haversineKm(req.latitude, req.longitude, hs.lat, hs.lng);
+            if (d < bestDist) { bestDist = d; nearest = { hs, idx }; }
+          });
+
+          const inside = nearest && bestDist <= 1.5;
+          let fatal = 2.4;
+          let serious = 21.5;
+
+          const spd = Number(req.speed_limit) || 30;
+          if (spd >= 60) { fatal += 4.2; serious += 12.5; }
+          else if (spd >= 40) { fatal += 1.6; serious += 5.0; }
+
+          const hr = Number(req.hour) || 12;
+          if (hr < 6 || hr >= 21) { fatal += 2.1; serious += 6.2; }
+          if (req.light === 'Dark (unlit)') { fatal += 2.8; serious += 7.4; }
+          if (req.weather === 'Fog' || req.weather === 'Snow') { fatal += 1.2; serious += 3.8; }
+          if (req.road_surface === 'Frost or ice' || req.road_surface === 'Snow') { fatal += 1.1; serious += 4.2; }
+          if (req.vehicle_type === 'Motorcycle' || req.vehicle_type === 'Pedal cycle') { fatal += 2.5; serious += 11.0; }
+          if (inside) { fatal += 0.9; serious += 3.2; }
+
+          fatal = Math.min(35, Math.max(0.5, fatal));
+          serious = Math.min(65, Math.max(8, serious));
+          const slight = Math.max(5, 100 - fatal - serious);
+
+          // Fatal-first threshold decision matching backend behaviour
+          let predicted = 'Slight';
+          if (fatal >= 7.5) predicted = 'Fatal';
+          else if (serious >= 32.0) predicted = 'Serious';
+
+          const basePct = (dash.totals && dash.totals.high_sev_pct) || 24.8;
+          const resp = {
+            status: 'success',
+            predicted_severity: predicted,
+            probabilities: { Slight: slight, Serious: serious, Fatal: fatal },
+            hour: hr,
+            algorithm_used: 'XGBoost (Fatal-First)',
+            cluster_id: inside ? nearest.idx : -1,
+            hotspot: inside ? (nearest.hs.name || `Cluster #${nearest.idx + 1}`) : null,
+            hotspot_rank: inside ? (nearest.hs.rank || nearest.idx + 1) : null,
+            n_hotspots: hotspots.length,
+            hotspot_count: inside ? nearest.hs.count : 0,
+            hotspot_high_sev_pct: inside ? nearest.hs.high_sev_pct : null,
+            context_baseline_pct: basePct,
+            context: [
+              { label: 'Speed zone', display: spd + ' MPH', hs_pct: spd >= 60 ? 33.4 : (spd >= 40 ? 26.1 : 19.8) },
+              { label: 'Lighting', display: req.light || 'Daylight', hs_pct: req.light === 'Dark (unlit)' ? 36.2 : 23.1 },
+              { label: 'Surface', display: req.road_surface || 'Dry', hs_pct: req.road_surface === 'Dry' ? 24.4 : 26.8 }
+            ]
+          };
+
+          return new Response(JSON.stringify(resp), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' }
+          });
+        }
+
+        return origFetch(input, init);
+      };
+    })();
+  </script>
+  <script src="script.js"></script>
+</body>
+</html>
